@@ -17,7 +17,7 @@ bool appInFront = true;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await notifications.initialize(
+  await notifications.initialize(settings: 
     const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
     ),
@@ -146,14 +146,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     jump();
     if (notify && m.sender != myId && !appInFront) {
       notifications.show(
-        m.time ~/ 1000,
-        m.name,
-        m.type == 'image'
+      id :  m.time ~/ 1000,
+    title :     m.name,
+  body :       m.type == 'image'
             ? 'أرسل صورة'
             : m.type == 'audio'
                 ? 'أرسل رسالة صوتية'
                 : m.text,
-        const NotificationDetails(
+    notificationDetails :     const NotificationDetails(
           android: AndroidNotificationDetails(
             'chat', 'المحادثة',
             importance: Importance.high,
