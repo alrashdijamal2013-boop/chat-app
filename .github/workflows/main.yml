@@ -1,0 +1,27 @@
+name: Build APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare project
+        run: |
+          cp lib/main.dart /tmp/main.dart
+          flutter create --project-name chat_app --org com.jamal .
+          cp /tmp/main.dart lib/main.dart
+          sed -i 's/مجموعة جمال/تطبيق جمال هلا الوحدة ☎️/' lib/main.dart
+          sed -i 's/android:label="chat_app"/android:label="جمال هلا الوحدة"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jamal-hala-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
