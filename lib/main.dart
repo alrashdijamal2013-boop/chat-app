@@ -275,8 +275,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       await player.stop();
       setState(() => playingId = null);
     } else {
-      final r = await http.get(Uri.parse(m.url));
-await player.play(BytesSource(r.bodyBytes, mimeType: 'audio/mp4'));
+      await player.play(UrlSource(m.url));
       setState(() => playingId = m.id);
       player.onPlayerComplete.listen((_) {
         if (mounted) setState(() => playingId = null);
