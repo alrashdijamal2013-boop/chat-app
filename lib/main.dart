@@ -140,7 +140,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void addMsg(Msg m, {bool notify = false}) {
-    if (msgs.any((e) => e.id == m.id)) return;
+    final old = msgs.where((e) => e.id == m.id); if (old.isNotEmpty) { if (old.first.url.isEmpty && m.url.isNotEmpty) { setState(() => old.first.url = m.url); save(); } return; }
     setState(() => msgs.add(m));
     save();
     jump();
@@ -177,7 +177,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (j['event'] != 'message') continue;
           final body = (j['message'] ?? '').toString();
           if (!body.startsWith('HALA1|')) continue;
-          final m = Msg.fromJson(jsonDecode(body.substring(6)));
+          final raw = body.substring(6); final m = Msg.fromJson(jsonDecode(raw.startsWith('{') ? raw : utf8.decode(base64Decode(raw))));
           final att = j['attachment'];
           if (att != null && att['url'] != null) m.url = att['url'];
           addMsg(m, notify: true);
@@ -209,7 +209,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       Uri.parse('https://ntfy.sh/$topic'),
       headers: {
         'Filename': filename,
-        'Message': 'HALA1|${jsonEncode(m.toJson())}',
+        'Message': 'HALA1|${base64Encode(utf8.encode(jsonEncode(m.toJson())))}',
       },
       body: await f.readAsBytes(),
     );
@@ -223,7 +223,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> pickImage(ImageSource src) async {
-    final x = await ImagePicker().pickImage(source: src, imageQuality: 70);
+    final x = await ImagePicker().pickImage(source: src, maxWidth: 1280, imageQuality: 70);
     if (x == null) return;
     await sendFile(File(x.path), 'image', 'photo.jpg');
   }
