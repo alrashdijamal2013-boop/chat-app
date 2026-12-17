@@ -2,10 +2,28 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-
-void main() => runApp(const ChatApp());
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:path_provider/path_provider.dart';
 
 const topic = 'jamal-family-chat-739201';
+final notifications = FlutterLocalNotificationsPlugin();
+bool appInFront = true;
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await notifications.initialize(
+    const InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    ),
+  );
+  runApp(const ChatApp());
+}
 
 class ChatApp extends StatelessWidget {
   const ChatApp({super.key});
@@ -13,6 +31,7 @@ class ChatApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      title: 'جمال هلا الوحدة',
       theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
       home: const ChatPage(),
     );
@@ -20,10 +39,17 @@ class ChatApp extends StatelessWidget {
 }
 
 class Msg {
-  final String name;
-  final String text;
-  final bool mine;
-  Msg(this.name, this.text, this.mine);
+  String id, name, text, type, url, sender;
+  int time;
+  Msg(this.id, this.name, this.text, this.type, this.url, this.sender, this.time);
+  Map<String, dynamic> toJson() => {
+        'id': id, 'name': name, 'text': text, 'type': type,
+        'url': url, 'sender': sender, 'time': time
+      };
+  factory Msg.fromJson(Map<String, dynamic> j) => Msg(
+        j['id'] ?? '', j['name'] ?? '', j['text'] ?? '',
+        j['type'] ?? 'text', j['url'] ?? '', j['sender'] ?? '',
+        j['time'] ?? 0);
 }
 
 class ChatPage extends StatefulWidget {
@@ -32,164 +58,342 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
-  final messages = <Msg>[];
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
+  final List<Msg> msgs = [];
   final input = TextEditingController();
-  final nameInput = TextEditingController(text: 'جمال');
-  String myName = 'جمال';
-  bool connected = false;
+  final scroll = ScrollController();
+  final recorder = AudioRecorder();
+  final player = AudioPlayer();
+  String myName = '';
+  String myId = '';
+  bool recording = false;
+  String? playingId;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    appInFront = s == AppLifecycleState.resumed;
+  }
+
+  Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    myName = p.getString('name') ?? '';
+    myId = p.getString('myId') ?? '';
+    if (myId.isEmpty) {
+      myId = DateTime.now().millisecondsSinceEpoch.toString();
+      await p.setString('myId', myId);
+    }
+    final saved = p.getStringList('msgs') ?? [];
+    setState(() {
+      msgs.addAll(saved.map((e) => Msg.fromJson(jsonDecode(e))));
+    });
+    await Permission.notification.request();
+    if (myName.isEmpty) askName();
     listen();
+    jump();
+  }
+
+  void askName() {
+    final c = TextEditingController();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Text('وش اسمك؟'),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              if (c.text.trim().isEmpty) return;
+              myName = c.text.trim();
+              final p = await SharedPreferences.getInstance();
+              await p.setString('name', myName);
+              if (mounted) Navigator.pop(context);
+              setState(() {});
+            },
+            child: const Text('دخول'),
+          )
+        ],
+      ),
+    );
+  }
+
+  Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    final list = msgs.length > 500 ? msgs.sublist(msgs.length - 500) : msgs;
+    await p.setStringList(
+        'msgs', list.map((m) => jsonEncode(m.toJson())).toList());
+  }
+
+  void jump() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scroll.hasClients) {
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  void addMsg(Msg m, {bool notify = false}) {
+    if (msgs.any((e) => e.id == m.id)) return;
+    setState(() => msgs.add(m));
+    save();
+    jump();
+    if (notify && m.sender != myId && !appInFront) {
+      notifications.show(
+        m.time ~/ 1000,
+        m.name,
+        m.type == 'image'
+            ? 'أرسل صورة'
+            : m.type == 'audio'
+                ? 'أرسل رسالة صوتية'
+                : m.text,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'chat', 'المحادثة',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> listen() async {
-    try {
-      final client = HttpClient();
-      final req = await client.getUrl(
-        Uri.parse('https://ntfy.sh/$topic/json'),
-      );
-      var res = await req.close();
-      setState(() => connected = true);
-      res.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-        if (line.trim().isEmpty) return;
-        final data = jsonDecode(line);
-        if (data['event'] != 'message') return;
-        var name = (data['title'] ?? 'بدون اسم').toString();
-        name = Uri.decodeComponent(name);
-        final text = (data['message'] ?? '').toString();
-        setState(() => messages.add(Msg(name, text, name == myName)));
-      });
-    } catch (_) {
-      setState(() => connected = false);
+    while (mounted) {
+      try {
+        final req = http.Request('GET', Uri.parse('https://ntfy.sh/$topic/json'));
+        final res = await http.Client().send(req);
+        await for (final line in res.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+          if (line.trim().isEmpty) continue;
+          final j = jsonDecode(line);
+          if (j['event'] != 'message') continue;
+          final body = (j['message'] ?? '').toString();
+          if (!body.startsWith('HALA1|')) continue;
+          final m = Msg.fromJson(jsonDecode(body.substring(6)));
+          final att = j['attachment'];
+          if (att != null && att['url'] != null) m.url = att['url'];
+          addMsg(m, notify: true);
+        }
+      } catch (_) {}
+      await Future.delayed(const Duration(seconds: 3));
     }
   }
 
-  Future<void> send() async {
-    final text = input.text.trim();
-    if (text.isEmpty) return;
+  Msg makeMsg(String text, String type, [String url = '']) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return Msg('$myId-$now', myName, text, type, url, myId, now);
+  }
+
+  Future<void> sendText() async {
+    final t = input.text.trim();
+    if (t.isEmpty || myName.isEmpty) return;
     input.clear();
+    final m = makeMsg(t, 'text');
+    addMsg(m);
+    await http.post(Uri.parse('https://ntfy.sh/$topic'),
+        body: 'HALA1|${jsonEncode(m.toJson())}');
+  }
+
+  Future<void> sendFile(File f, String type, String filename) async {
+    final m = makeMsg('', type);
+    addMsg(m);
+    final res = await http.put(
+      Uri.parse('https://ntfy.sh/$topic'),
+      headers: {
+        'Filename': filename,
+        'Message': 'HALA1|${jsonEncode(m.toJson())}',
+      },
+      body: await f.readAsBytes(),
+    );
     try {
-      final client = HttpClient();
-      final req = await client.postUrl(Uri.parse('https://ntfy.sh/$topic'));
-      req.headers.set('Title', Uri.encodeComponent(myName));
-      req.headers.contentType = ContentType.text;
-      req.write(text);
-      await req.close();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ما وصلت الرسالة، تأكد من النت')),
-        );
+      final j = jsonDecode(res.body);
+      if (j['attachment']?['url'] != null) {
+        setState(() => m.url = j['attachment']['url']);
+        save();
       }
+    } catch (_) {}
+  }
+
+  Future<void> pickImage(ImageSource src) async {
+    final x = await ImagePicker().pickImage(source: src, imageQuality: 70);
+    if (x == null) return;
+    await sendFile(File(x.path), 'image', 'photo.jpg');
+  }
+
+  void imageMenu() {
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.camera_alt),
+            title: const Text('الكاميرا'),
+            onTap: () {
+              Navigator.pop(context);
+              pickImage(ImageSource.camera);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo),
+            title: const Text('المعرض'),
+            onTap: () {
+              Navigator.pop(context);
+              pickImage(ImageSource.gallery);
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> toggleRecord() async {
+    if (recording) {
+      final path = await recorder.stop();
+      setState(() => recording = false);
+      if (path != null) await sendFile(File(path), 'audio', 'voice.m4a');
+    } else {
+      if (!await recorder.hasPermission()) return;
+      final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}/voice-${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await recorder.start(
+          const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+      setState(() => recording = true);
     }
+  }
+
+  Future<void> playAudio(Msg m) async {
+    if (playingId == m.id) {
+      await player.stop();
+      setState(() => playingId = null);
+    } else {
+      await player.play(UrlSource(m.url));
+      setState(() => playingId = m.id);
+      player.onPlayerComplete.listen((_) {
+        if (mounted) setState(() => playingId = null);
+      });
+    }
+  }
+
+  String clock(int t) {
+    final d = DateTime.fromMillisecondsSinceEpoch(t);
+    final h = d.hour > 12 ? d.hour - 12 : (d.hour == 0 ? 12 : d.hour);
+    final min = d.minute.toString().padLeft(2, '0');
+    return '$h:$min ${d.hour >= 12 ? 'م' : 'ص'}';
+  }
+
+  Widget bubble(Msg m) {
+    final mine = m.sender == myId;
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.all(10),
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.75),
+        decoration: BoxDecoration(
+          color: mine ? const Color(0xFFD9FDD3) : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2)],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(m.name,
+                style: const TextStyle(
+                    color: Colors.teal, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            if (m.type == 'image')
+              m.url.isEmpty
+                  ? const Text('جاري إرسال الصورة...')
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(m.url),
+                    )
+            else if (m.type == 'audio')
+              InkWell(
+                onTap: m.url.isEmpty ? null : () => playAudio(m),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(playingId == m.id ? Icons.stop : Icons.play_arrow,
+                      color: Colors.teal, size: 34),
+                  const Text('رسالة صوتية'),
+                ]),
+              )
+            else
+              Text(m.text, style: const TextStyle(fontSize: 16)),
+            const SizedBox(height: 4),
+            Text(clock(m.time),
+                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('مجموعة جمال'),
-            Text(
-              connected ? 'متصل بالنت' : 'جاري الاتصال...',
-              style: const TextStyle(fontSize: 12),
-            ),
-          ],
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFECE5DD),
+        appBar: AppBar(
+          backgroundColor: Colors.teal,
+          foregroundColor: Colors.white,
+          title: const Text('جمال هلا الوحدة'),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.person),
-            onPressed: () async {
-              nameInput.text = myName;
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text('اسمك في المجموعة'),
-                  content: TextField(controller: nameInput),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('حفظ'),
-                    ),
-                  ],
-                ),
-              );
-              if (ok == true && nameInput.text.trim().isNotEmpty) {
-                setState(() => myName = nameInput.text.trim());
-              }
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
+        body: Column(children: [
           Expanded(
-            child: messages.isEmpty
-                ? const Center(child: Text('اكتب أول رسالة للمجموعة'))
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: messages.length,
-                    itemBuilder: (_, i) {
-                      final m = messages[i];
-                      return Align(
-                        alignment: m.mine
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: m.mine
-                                ? Colors.teal.shade100
-                                : Colors.grey.shade200,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                m.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.teal,
-                                ),
-                              ),
-                              Text(m.text, style: const TextStyle(fontSize: 17)),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: input,
-                    decoration: const InputDecoration(
-                      hintText: 'اكتب رسالة...',
-                      border: OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) => send(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FloatingActionButton(
-                  onPressed: send,
-                  child: const Icon(Icons.send),
-                ),
-              ],
+            child: ListView.builder(
+              controller: scroll,
+              itemCount: msgs.length,
+              itemBuilder: (_, i) => bubble(msgs[i]),
             ),
           ),
-        ],
+          if (recording)
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Text('جاري التسجيل... اضغط المايك مرة ثانية للإرسال',
+                  style: TextStyle(color: Colors.red)),
+            ),
+          SafeArea(
+            child: Row(children: [
+              IconButton(
+                  onPressed: imageMenu,
+                  icon: const Icon(Icons.camera_alt, color: Colors.teal)),
+              IconButton(
+                onPressed: toggleRecord,
+                icon: Icon(recording ? Icons.stop_circle : Icons.mic,
+                    color: recording ? Colors.red : Colors.teal),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: input,
+                  decoration: const InputDecoration(
+                    hintText: 'اكتب رسالة...',
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                        borderRadius:
+                            BorderRadius.all(Radius.circular(24)),
+                        borderSide: BorderSide.none),
+                  ),
+                  onSubmitted: (_) => sendText(),
+                ),
+              ),
+              IconButton(
+                  onPressed: sendText,
+                  icon: const Icon(Icons.send, color: Colors.teal)),
+            ]),
+          ),
+        ]),
       ),
     );
   }
