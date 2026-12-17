@@ -51,13 +51,14 @@ class _ChatPageState extends State<ChatPage> {
       final req = await client.getUrl(
         Uri.parse('https://ntfy.sh/$topic/json'),
       );
-      final res = await req.close();
+      var res = await req.close();
       setState(() => connected = true);
       res.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
         if (line.trim().isEmpty) return;
         final data = jsonDecode(line);
         if (data['event'] != 'message') return;
-        final name = (data['title'] ?? 'بدون اسم').toString();
+        var name = (data['title'] ?? 'بدون اسم').toString();
+        name = Uri.decodeComponent(name);
         final text = (data['message'] ?? '').toString();
         setState(() => messages.add(Msg(name, text, name == myName)));
       });
