@@ -346,6 +346,7 @@ final isNew = !msgs.any((x) => x.id == m.id);
             const SizedBox(height: 4),
             Text(clock(m.time),
                 style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            if (mine) Text(m.seen ? '✓✓' : '✓', style: TextStyle(fontSize: 12, color: m.seen ? Colors.blue : Colors.grey)),
           ],
         ),
       ),
