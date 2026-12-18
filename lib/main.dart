@@ -41,10 +41,11 @@ class ChatApp extends StatelessWidget {
 class Msg {
   String id, name, text, type, url, sender;
   int time;
+  bool seen = false;
   Msg(this.id, this.name, this.text, this.type, this.url, this.sender, this.time);
   Map<String, dynamic> toJson() => {
         'id': id, 'name': name, 'text': text, 'type': type,
-        'url': url, 'sender': sender, 'time': time
+        'url': url, 'sender': sender, 'time': time'url': url, 'sender': sender, 'time': time, 'seen': seen
       };
   factory Msg.fromJson(Map<String, dynamic> j) => Msg(
         j['id'] ?? '', j['name'] ?? '', j['text'] ?? '',
@@ -180,7 +181,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final raw = body.substring(6); final m = Msg.fromJson(jsonDecode(raw.startsWith('{') ? raw : utf8.decode(base64Decode(raw))));
           final att = j['attachment'];
           if (att != null && att['url'] != null) m.url = att['url'];
-          addMsg(m, notify: true);
+          if (m.type == 'receipt') {
+  for (final x in msgs) {
+    if (x.id == m.text) x.seen = true;
+  }
+  if (mounted) setState(() {});
+  save();
+  continue;
+}
+final isNew = !msgs.any((x) => x.id == m.id); 
+        if (isNew && m.sender != myId) {
+  final r = makeMsg(m.id, 'receipt');
+  http.post(Uri.parse('https://ntfy.sh/$topic'),
+      body: 'HALA1|${jsonEncode(r.toJson())}');
+        }   addMsg(m, notify: true);
         }
       } catch (_) {}
       await Future.delayed(const Duration(seconds: 3));
