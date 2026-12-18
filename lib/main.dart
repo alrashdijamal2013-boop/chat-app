@@ -45,12 +45,12 @@ class Msg {
   Msg(this.id, this.name, this.text, this.type, this.url, this.sender, this.time);
   Map<String, dynamic> toJson() => {
         'id': id, 'name': name, 'text': text, 'type': type,
-        'url': url, 'sender': sender, 'time': time'url': url, 'sender': sender, 'time': time, 'seen': seen
+        'url': url, 'sender': sender, 'time': time, 'seen': seen
       };
   factory Msg.fromJson(Map<String, dynamic> j) => Msg(
         j['id'] ?? '', j['name'] ?? '', j['text'] ?? '',
         j['type'] ?? 'text', j['url'] ?? '', j['sender'] ?? '',
-        j['time'] ?? 0);
+        j['time'] ?? 0)..seen = j['seen'] == true;
 }
 
 class ChatPage extends StatefulWidget {
