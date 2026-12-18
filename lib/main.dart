@@ -366,12 +366,33 @@ final isNew = !msgs.any((x) => x.id == m.id);
         ),
         body: Column(children: [
           Expanded(
-            child: ListView.builder(
-              controller: scroll,
-              itemCount: msgs.length,
-              itemBuilder: (_, i) => bubble(msgs[i]),
+  child: Stack(children: [
+    Positioned.fill(
+      child: Column(children: [
+        Expanded(child: Container(color: const Color(0x33CE1126))),
+        Expanded(
+          child: Container(
+            color: const Color(0x33FFFFFF),
+            child: const Center(
+              child: Text('الفرقة الرابعة طوارئ',
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0x66000000))),
             ),
           ),
+        ),
+        Expanded(child: Container(color: const Color(0x33000000))),
+      ]),
+    ),
+    ListView.builder(
+      controller: scroll,
+      itemCount: msgs.length,
+      itemBuilder: (_, i) => bubble(msgs[i]),
+    ),
+  ]),
+),
+    
           if (recording)
             const Padding(
               padding: EdgeInsets.all(8),
